@@ -78,17 +78,20 @@ async function sendInviteInfo(ctx) {
       return;
     }
 
-       const count = data?.referral_count || 0;
+          const count = data?.referral_count || 0;
     const botUsername = ctx.me.username;
-    const inviteLink = "https://t.me/" + botUsername + "?start=ref_" + user.id;
+    const baseDomain = ["https:", "", "t.me"].join("/");
+    const inviteLink = baseDomain + "/" + botUsername + "?start=ref_" + user.id;
+    const shareBase = [baseDomain, "share", "url"].join("/");
     const shareText = encodeURIComponent(
       "Study for the Ethiopian National Exam with short notes and past papers! Join here:"
     );
 
     const shareKeyboard = new InlineKeyboard().url(
       "📤 Share Invite Link",
-      "https://t.me" + encodeURIComponent(inviteLink) + "&text=" + shareText
+      shareBase + "?url=" + encodeURIComponent(inviteLink) + "&text=" + shareText
     );
+
 
 
 
