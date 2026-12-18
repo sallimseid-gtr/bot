@@ -78,7 +78,7 @@ async function sendInviteInfo(ctx) {
       return;
     }
 
-        const count = data?.referral_count || 0;
+       const count = data?.referral_count || 0;
     const botUsername = ctx.me.username;
     const inviteLink = "https://t.me/" + botUsername + "?start=ref_" + user.id;
     const shareText = encodeURIComponent(
@@ -89,6 +89,7 @@ async function sendInviteInfo(ctx) {
       "📤 Share Invite Link",
       "https://t.me" + encodeURIComponent(inviteLink) + "&text=" + shareText
     );
+
 
 
     await ctx.reply(
