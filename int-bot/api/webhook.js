@@ -78,17 +78,18 @@ async function sendInviteInfo(ctx) {
       return;
     }
 
-    const count = data?.referral_count || 0;
+        const count = data?.referral_count || 0;
     const botUsername = ctx.me.username;
-    const inviteLink = `https://t.me{botUsername}?start=ref_${user.id}`;
+    const inviteLink = "https://t.me/" + botUsername + "?start=ref_" + user.id;
     const shareText = encodeURIComponent(
       "Study for the Ethiopian National Exam with short notes and past papers! Join here:"
     );
 
     const shareKeyboard = new InlineKeyboard().url(
       "📤 Share Invite Link",
-      `https://t.me{encodeURIComponent(inviteLink)}&text=${shareText}`
+      "https://t.me" + encodeURIComponent(inviteLink) + "&text=" + shareText
     );
+
 
     await ctx.reply(
       `🎁 *Invite Friends & Track Referrals*\n\n` +
