@@ -14,38 +14,34 @@ function getSupabase() {
 bot.command("start", async (ctx) => {
   try {
     const user = ctx.from;
-    const payload = ctx.match; // Captures "ref_123456" if opened via an invite link
+    const payload = ctx.match;
 
     if (payload && payload.startsWith("ref_")) {
       const inviterId = Number(payload.replace("ref_", ""));
 
-      // Make sure inviterId is valid and user isn't inviting themselves
       if (!isNaN(inviterId) && inviterId !== user.id) {
         const supabase = getSupabase();
 
-        // Check if this user already exists in the database
         const { data: existingUser } = await supabase
           .from("profiles")
           .select("telegram_id, referred_by")
           .eq("telegram_id", user.id)
           .single();
 
-        // Only count as a new referral if they haven't been referred before
         if (!existingUser) {
           await supabase.from("profiles").insert({
             telegram_id: user.id,
             first_name: user.first_name || "Student",
+            username: user.username || null,
             referred_by: inviterId,
           });
 
-          // Increment inviter's count in Supabase
           await supabase.rpc("increment_referrals", { inviter_id: inviterId });
 
-          // Notify the inviter in Telegram
           try {
             await ctx.api.sendMessage(
               inviterId,
-              `🎉 **${user.first_name || "A friend"}** just joined using your invite link! Use /invite to check your total invites.`,
+              `🎉 *${user.first_name || "A friend"}* just joined using your invite link! Use /invite to check your total invites.`,
               { parse_mode: "Markdown" }
             );
           } catch (notifyErr) {
@@ -67,37 +63,46 @@ bot.command("start", async (ctx) => {
 
 // 2. Handle /invite command & "Invite Friends" button
 async function sendInviteInfo(ctx) {
-  const user = ctx.from;
-  const supabase = getSupabase();
+  try {
+    const user = ctx.from;
+    const supabase = getSupabase();
 
-  const { data } = await supabase
-    .from("profiles")
-    .select("referral_count")
-    .eq("telegram_id", user.id)
-    .single();
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("referral_count")
+      .eq("telegram_id", user.id)
+      .single();
 
-  const count = data?.referral_count || 0;
-  const botUsername = ctx.me.username;
-  const inviteLink = `https://t.me{botUsername}?start=ref_${user.id}`;
-  const shareText = encodeURIComponent(
-    "Study for the Ethiopian National Exam with short notes and past papers! Join here:"
-  );
-
-  const shareKeyboard = new InlineKeyboard().url(
-    "📤 Share Invite Link",
-    `https://t.me{encodeURIComponent(inviteLink)}&text=${shareText}`
-  );
-
-  await ctx.reply(
-    `🎁 **Invite Friends & Track Referrals**\n\n` +
-      `👥 **Your Total Invites:** ${count}\n\n` +
-      `🔗 **Your Personal Invite Link:**\n\`${inviteLink}\`\n\n` +
-      `Tap the button below to forward your link to classmates!`,
-    {
-      parse_mode: "Markdown",
-      reply_markup: shareKeyboard,
+    if (error && error.code !== "PGRST116") {
+      await ctx.reply(`❌ Invite DB Error: ${error.message}`);
+      return;
     }
-  );
+
+    const count = data?.referral_count || 0;
+    const botUsername = ctx.me.username;
+    const inviteLink = `https://t.me{botUsername}?start=ref_${user.id}`;
+    const shareText = encodeURIComponent(
+      "Study for the Ethiopian National Exam with short notes and past papers! Join here:"
+    );
+
+    const shareKeyboard = new InlineKeyboard().url(
+      "📤 Share Invite Link",
+      `https://t.me{encodeURIComponent(inviteLink)}&text=${shareText}`
+    );
+
+    await ctx.reply(
+      `🎁 *Invite Friends & Track Referrals*\n\n` +
+        `👥 *Your Total Invites:* ${count}\n\n` +
+        `🔗 *Your Personal Invite Link:*\n\`${inviteLink}\`\n\n` +
+        `Tap the button below to forward your link to classmates!`,
+      {
+        parse_mode: "Markdown",
+        reply_markup: shareKeyboard,
+      }
+    );
+  } catch (err) {
+    await ctx.reply(`❌ Invite Crash: ${err.message}`);
+  }
 }
 
 bot.command("invite", sendInviteInfo);
@@ -118,11 +123,11 @@ bot.callbackQuery(/^lang_/, async (ctx) => {
     const bannerUrl = process.env.WELCOME_BANNER_URL;
     const supabase = getSupabase();
 
-    // Upsert preserves existing referred_by and referral_count columns automatically
     const { error } = await supabase.from("profiles").upsert(
       {
         telegram_id: user.id,
         first_name: firstName,
+        username: user.username || null,
         language: lang,
         updated_at: new Date().toISOString(),
       },
