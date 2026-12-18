@@ -1,4 +1,18 @@
-// 2. Handle language button clicks and send the welcome banner card
+import { Bot, InlineKeyboard, webhookCallback } from "grammy";
+import { createClient } from "@supabase/supabase-js";
+
+const bot = new Bot(process.env.BOT_TOKEN);
+
+// 1. Handle /start command
+bot.command("start", async (ctx) => {
+  const keyboard = new InlineKeyboard()
+    .text("English", "lang_en").text("አማርኛ", "lang_am").row()
+    .text("Afaan Oromoo", "lang_om").text("ትግርኛ", "lang_ti");
+
+  await ctx.reply("Choose language", { reply_markup: keyboard });
+});
+
+// 2. Handle language selection and send the welcome banner card
 bot.callbackQuery(/^lang_/, async (ctx) => {
   try {
     await ctx.answerCallbackQuery();
@@ -9,7 +23,7 @@ bot.callbackQuery(/^lang_/, async (ctx) => {
     const supabaseUrl = process.env.SUPABASE_URL;
     const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     const miniAppUrl = process.env.MINI_APP_URL || "https://example.com";
-    const bannerUrl = process.env.WELCOME_BANNER_URL || `${miniAppUrl}/banner.png`;
+    const bannerUrl = process.env.WELCOME_BANNER_URL;
 
     if (!supabaseUrl || !supabaseKey) {
       await ctx.reply("❌ Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in Vercel!");
@@ -56,15 +70,22 @@ bot.callbackQuery(/^lang_/, async (ctx) => {
       `${miniAppUrl}?lang=${lang}`
     );
 
-    // Delete the "Choose language" message so the chat stays clean
     await ctx.deleteMessage();
 
-    // Send the banner image + caption + Mini App button
-    await ctx.replyWithPhoto(bannerUrl, {
-      caption: selected.caption,
-      reply_markup: launchKeyboard,
-    });
+    // If WELCOME_BANNER_URL is set, send photo + caption; otherwise send text card so it never fails
+    if (bannerUrl) {
+      await ctx.replyWithPhoto(bannerUrl, {
+        caption: selected.caption,
+        reply_markup: launchKeyboard,
+      });
+    } else {
+      await ctx.reply(selected.caption, {
+        reply_markup: launchKeyboard,
+      });
+    }
   } catch (err) {
     await ctx.reply(`❌ Code Crash: ${err.message}`);
   }
 });
+
+export default webhookCallback(bot, "http");
