@@ -10,50 +10,54 @@ function getSupabase() {
   );
 }
 
-// 1. Handle /start (tracks ?start=ref_<id> and awards +7 ETB discount)
+// 1. Handle /start (saves user profile and claims referral if ?start=ref_<id>)
 bot.command("start", async (ctx) => {
   try {
     const user = ctx.from;
     const payload = ctx.match;
+    const supabase = getSupabase();
 
+    // Ensure the user exists in profiles first so claim_referral can update them
+    await supabase.from("profiles").upsert(
+      {
+        telegram_id: user.id,
+        first_name: user.first_name || "Student",
+        username: user.username || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "telegram_id", ignoreDuplicates: true }
+    );
+
+    // Check if opened via an invite link (?start=ref_123456)
     if (payload && payload.startsWith("ref_")) {
       const inviterId = Number(payload.replace("ref_", ""));
 
       if (!isNaN(inviterId) && inviterId !== user.id) {
-        const supabase = getSupabase();
+        const { data: claimed } = await supabase.rpc("claim_referral", {
+          new_user_id: user.id,
+          referrer_id: inviterId,
+        });
 
-        const { data: existingUser } = await supabase
-          .from("profiles")
-          .select("telegram_id, referred_by")
-          .eq("telegram_id", user.id)
-          .single();
+        // If newly claimed, fetch inviter's updated stats and notify them
+        if (claimed) {
+          const { data: inviter } = await supabase
+            .from("profiles")
+            .select("referral_count, referral_balance")
+            .eq("telegram_id", inviterId)
+            .single();
 
-        if (!existingUser) {
-          await supabase.from("profiles").insert({
-            telegram_id: user.id,
-            first_name: user.first_name || "Student",
-            username: user.username || null,
-            referred_by: inviterId,
-          });
+          const totalBal = inviter?.referral_balance ?? 7;
+          const totalCount = inviter?.referral_count ?? 1;
 
-          // Add +1 referral and +7 ETB discount to inviter
-          const { data: rewardData } = await supabase.rpc("increment_referrals", {
-            inviter_id: inviterId,
-          });
-
-          const stats = Array.isArray(rewardData) ? rewardData[0] : rewardData;
-          const totalDiscount = stats?.new_discount ?? 7;
-          const totalInvites = stats?.new_count ?? 1;
-
-          const bonusMsg =
-            totalDiscount >= 35
-              ? `\n\n🔥 You now have *${totalDiscount} ETB* in rewards! Tap /invite to claim your *FREE 1-Month Pro* access!`
-              : `\n\n💰 Your discount balance is now *${totalDiscount} ETB* (${35 - totalDiscount} ETB away from a free month!).`;
+          const rewardNote =
+            totalBal >= 35
+              ? `\n\n🔥 You now have *${totalBal} ETB*! Tap /invite to claim *1 FREE Month of Pro*!`
+              : `\n\n💰 Balance: *${totalBal} ETB* (${35 - totalBal} ETB away from a free month).`;
 
           try {
             await ctx.api.sendMessage(
               inviterId,
-              `🎉 *${user.first_name || "A friend"}* joined using your invite link! (+7 ETB earned | Total invites: ${totalInvites})${bonusMsg}`,
+              `🎉 *${user.first_name || "A friend"}* joined using your invite link! (+7 ETB earned | Total invites: ${totalCount})${rewardNote}`,
               { parse_mode: "Markdown" }
             );
           } catch (notifyErr) {
@@ -73,7 +77,7 @@ bot.command("start", async (ctx) => {
   }
 });
 
-// 2. Show Referral & ETB Discount Balance + Claim Free Month button
+// 2. Show Referral & ETB Balance + Share Link + Claim Free Month Button
 async function sendInviteInfo(ctx) {
   try {
     const user = ctx.from;
@@ -81,7 +85,7 @@ async function sendInviteInfo(ctx) {
 
     const { data, error } = await supabase
       .from("profiles")
-      .select("referral_count, discount_balance, is_pro, pro_expires_at")
+      .select("referral_count, referral_balance")
       .eq("telegram_id", user.id)
       .single();
 
@@ -91,8 +95,8 @@ async function sendInviteInfo(ctx) {
     }
 
     const count = data?.referral_count || 0;
-    const discount = data?.discount_balance || 0;
-    const needed = Math.max(0, 35 - discount);
+    const balance = Number(data?.referral_balance || 0);
+    const needed = Math.max(0, 35 - balance);
 
     const botUsername = ctx.me.username;
     const baseDomain = ["https:", "", "t.me"].join("/");
@@ -107,22 +111,21 @@ async function sendInviteInfo(ctx) {
       shareBase + "?url=" + encodeURIComponent(inviteLink) + "&text=" + shareText
     );
 
-    // Show instant Claim button if user has 35+ ETB
-    if (discount >= 35) {
+    if (balance >= 35) {
       keyboard.row().text("🎉 Claim 1 Free Month (35 ETB)", "claim_free_month");
     }
 
-    const progressLine =
-      discount >= 35
-        ? `✅ *Reward Ready!* You can claim *1 Free Month (35 ETB value)* right now, or apply your *${discount} ETB* discount toward the 200 ETB Annual Plan in the app!`
+    const statusText =
+      balance >= 35
+        ? `✅ *Reward Unlocked!* Claim *1 Free Month (35 ETB value)* below, or use your *${balance} ETB* discount inside the app toward the 200 ETB Annual Plan!`
         : `⏳ Invite *${Math.ceil(needed / 7)} more friend(s)* (${needed} ETB more) to unlock *1 Free Month*!`;
 
     await ctx.reply(
       `🎁 *Invite Friends & Earn 7 ETB Each*\n\n` +
         `👥 *Total Invites:* ${count}\n` +
-        `💰 *Discount Balance:* ${discount} ETB\n` +
-        `📌 *Plans:* 35 ETB/month | 200 ETB/year\n\n` +
-        `${progressLine}\n\n` +
+        `💰 *Discount Balance:* ${balance} ETB\n` +
+        `📌 *Pro Plans:* 35 ETB/month | 200 ETB/year\n\n` +
+        `${statusText}\n\n` +
         `🔗 *Your Personal Invite Link:*\n\`${inviteLink}\``,
       {
         parse_mode: "Markdown",
@@ -140,7 +143,7 @@ bot.callbackQuery("show_invite", async (ctx) => {
   await sendInviteInfo(ctx);
 });
 
-// 3. Handle "Claim 1 Free Month (35 ETB)" button click
+// 3. Handle "Claim 1 Free Month (35 ETB)" button
 bot.callbackQuery("claim_free_month", async (ctx) => {
   try {
     await ctx.answerCallbackQuery();
@@ -161,7 +164,7 @@ bot.callbackQuery("claim_free_month", async (ctx) => {
       const openBtn = new InlineKeyboard().webApp("📘 Open Pro App", miniAppUrl);
 
       await ctx.reply(
-        `🎊 *Congratulations!* 35 ETB has been redeemed from your reward balance.\n\n` +
+        `🎊 *Congratulations!* 35 ETB was redeemed from your referral balance.\n\n` +
           `⭐ *30 Days of Pro Access* is now active on your account!`,
         { parse_mode: "Markdown", reply_markup: openBtn }
       );
@@ -175,7 +178,7 @@ bot.callbackQuery("claim_free_month", async (ctx) => {
   }
 });
 
-// 4. Handle language selection and show welcome card
+// 4. Handle language selection and send welcome card
 bot.callbackQuery(/^lang_/, async (ctx) => {
   try {
     await ctx.answerCallbackQuery();
